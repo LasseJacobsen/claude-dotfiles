@@ -27,6 +27,9 @@
       "Bash(git push *)",
       "Edit(pyproject.toml)",
       "Edit(uv.lock)"
+    ],
+    "allow": [
+      "mcp__azure-devops__wit_work_item"
     ]
   },
   "hooks": {
