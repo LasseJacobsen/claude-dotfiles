@@ -287,9 +287,12 @@ else
     echo "x = 1" > "$1/mod.py"
   }
 
+  # Every call may carry the file's own project (see the test below).
+  RUN='^run (--project [^ ]+ )?'
+
   make_py_repo "$TMPDIR_BASE/black-pinned" '"black==24.10.0"'
   calls=$(uv_calls_for "$TMPDIR_BASE/black-pinned/mod.py")
-  if grep -q '^run python -m black ' <<<"$calls" && ! grep -q '^run ruff format' <<<"$calls"; then
+  if grep -qE "${RUN}python -m black " <<<"$calls" && ! grep -qE "${RUN}ruff format" <<<"$calls"; then
     ok "formats with black where pyproject.toml pins black"
   else
     fail "expected black and no ruff format; uv calls: $calls"
@@ -297,10 +300,30 @@ else
 
   make_py_repo "$TMPDIR_BASE/black-not-pinned" '"blacken-docs==1.19.0"'
   calls=$(uv_calls_for "$TMPDIR_BASE/black-not-pinned/mod.py")
-  if grep -q '^run ruff format ' <<<"$calls" && ! grep -q -- '-m black ' <<<"$calls"; then
+  if grep -qE "${RUN}ruff format " <<<"$calls" && ! grep -q -- '-m black ' <<<"$calls"; then
     ok "formats with ruff format where black is not pinned"
   else
     fail "expected ruff format and no black; uv calls: $calls"
+  fi
+
+  # The session may sit in another repo: the edited file's own project decides the
+  # ruff and black versions, so every call names it.
+  own_root=$(git -C "$TMPDIR_BASE/black-not-pinned" rev-parse --show-toplevel)
+  other=$(grep -v "^run --project $own_root " <<<"$calls" || true)
+  if [[ -n "$calls" && -z "$other" ]]; then
+    ok "runs every uv call in the edited file's own project"
+  else
+    fail "expected every call to start with 'run --project $own_root'; uv calls: $calls"
+  fi
+
+  # Without a pyproject.toml there is no project to name: plain uv run.
+  mkdir -p "$TMPDIR_BASE/no-project" && git -C "$TMPDIR_BASE/no-project" init -q
+  echo "x = 1" > "$TMPDIR_BASE/no-project/mod.py"
+  calls=$(uv_calls_for "$TMPDIR_BASE/no-project/mod.py")
+  if grep -q '^run ruff format ' <<<"$calls" && ! grep -q -- '--project' <<<"$calls"; then
+    ok "uses plain uv run where the repo has no pyproject.toml"
+  else
+    fail "expected plain 'run ruff format'; uv calls: $calls"
   fi
 
   PYFILE="$TMPDIR_BASE/test_ruff.py"
