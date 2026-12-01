@@ -11,6 +11,39 @@ SKIP_TOOLS="${CLAUDE_DOTFILES_SKIP_TOOLS:-0}"
 
 log() { printf '[claude-dotfiles] %s\n' "$*"; }
 
+# Claude Code writes some settings into ~/.claude/settings.json itself: allow
+# rules you approve, /model effort. Where install copied that file (no symlink),
+# a re-run would overwrite those edits. Each install records what it copied in
+# SETTINGS_RECORD. If the live file matches neither that record nor the repo, it
+# was changed locally: stop before touching anything and show the change.
+SETTINGS="$TARGET/settings.json"
+SETTINGS_RECORD="$TARGET/.settings-installed-by-dotfiles.json"
+# Compare JSON content, not layout: Claude Code rewrites the file in its own
+# key order and indentation. Without jq (installed further down), compare text.
+normalized_json() {
+  if command -v jq >/dev/null 2>&1 && jq -S . "$1" 2>/dev/null; then return; fi
+  cat "$1"
+}
+same_content() { [[ -f "$1" && -f "$2" && "$(normalized_json "$1")" == "$(normalized_json "$2")" ]]; }
+
+if [[ -f "$TARGET/.managed-by-dotfiles" && -f "$SETTINGS" && ! -L "$SETTINGS" \
+      && "${CLAUDE_DOTFILES_OVERWRITE_SETTINGS:-0}" != 1 ]] \
+   && ! same_content "$SETTINGS" "$REPO/settings.json" \
+   && ! same_content "$SETTINGS" "$SETTINGS_RECORD"; then
+  # An install from before the record existed: compare with the repo instead.
+  compared_to="$SETTINGS_RECORD"
+  [[ -f "$compared_to" ]] || compared_to="$REPO/settings.json"
+  log "Stopped: $SETTINGS has changes that did not come from this repo"
+  log "  (Claude Code writes approved allow rules and /model effort there)."
+  log "  Differences from $compared_to:"
+  diff -u --label "$compared_to" --label "$SETTINGS" \
+    <(normalized_json "$compared_to") <(normalized_json "$SETTINGS") || true
+  log "  Nothing was installed. Copy the changes you want to keep into"
+  log "  $REPO/settings.json, then re-run. To replace the file anyway:"
+  log "  CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1 bash install.sh"
+  exit 1
+fi
+
 UV_OK=false
 if [[ "$SKIP_TOOLS" != 1 ]]; then
 # jq is required by several hooks for JSON parsing. Install jq first so a
@@ -124,7 +157,14 @@ prune_dir() {
   done
 }
 
-link_or_copy "$REPO/settings.json" "$TARGET/settings.json" "settings.json"
+link_or_copy "$REPO/settings.json" "$SETTINGS" "settings.json"
+# Record what was copied, for the local-edit check at the top. A symlink needs
+# no record: local edits land in the repo, where git shows them.
+if [[ -L "$SETTINGS" ]]; then
+  rm -f "$SETTINGS_RECORD"
+else
+  cp "$REPO/settings.json" "$SETTINGS_RECORD"
+fi
 link_or_copy "$REPO/CLAUDE.md"     "$TARGET/CLAUDE.md"     "CLAUDE.md"
 
 # Hooks — symlink-or-copy each, so editing the repo updates ~/.claude live

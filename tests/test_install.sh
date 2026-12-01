@@ -132,6 +132,83 @@ else
   ok "re-run prunes nothing"
 fi
 
+# ── local edits to a copied settings.json ─────────────────────────────────────
+# Claude Code writes some settings into ~/.claude/settings.json itself (allow
+# rules you approve, /model effort). Where install copied the file, a re-run
+# must not overwrite those edits without being told to.
+section "local edits to a copied settings.json stop the install"
+STAMP="$T/.settings-installed-by-dotfiles.json"
+if [[ -L "$T/settings.json" ]]; then
+  skip "settings.json is a symlink here: local edits land in the repo, nothing to protect"
+else
+  same_content() { [[ "$(cat "$1")" == "$(cat "$2")" ]]; }
+  assert_present "$STAMP" "install records the settings.json it copied"
+
+  LOCAL='{"permissions":{"allow":["mcp__example__local_rule"]}}'
+  echo "$LOCAL" > "$T/settings.json"
+  LOG5="$TMPDIR_BASE/install-5.log"
+  if run_install "$T" "$LOG5"; then
+    fail "install.sh exited 0 although settings.json had local edits"
+  else
+    ok "install.sh stops when settings.json has local edits"
+  fi
+  [[ "$(cat "$T/settings.json")" == "$LOCAL" ]] && ok "the locally edited settings.json is kept" \
+    || fail "the locally edited settings.json was overwritten"
+  assert_log_has "mcp__example__local_rule" "$LOG5" "the log shows the local edit"
+  assert_log_has "CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1" "$LOG5" "the log names the override"
+
+  # Without a record from an earlier install, compare with the repo copy instead.
+  rm -f "$STAMP"
+  if run_install "$T" "$TMPDIR_BASE/install-6.log"; then
+    fail "install.sh exited 0 on an old install whose settings.json differs from the repo"
+  else
+    ok "install.sh stops on an old install whose settings.json differs from the repo"
+  fi
+
+  LOG7="$TMPDIR_BASE/install-7.log"
+  if CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1 run_install "$T" "$LOG7"; then
+    ok "install.sh overwrites local edits when told to"
+  else
+    fail "install.sh failed with CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1"; cat "$LOG7"
+  fi
+  same_content "$T/settings.json" "$ROOT/settings.json" && ok "settings.json now matches the repo" \
+    || fail "settings.json does not match the repo after the override"
+  same_content "$STAMP" "$ROOT/settings.json" && ok "the record matches what was copied" \
+    || fail "the record does not match the copied settings.json"
+
+  # The repo changed since the last install, but nobody edited the live file:
+  # the live file still matches the record, so install updates it.
+  echo '{"older":"repo version"}' > "$STAMP"
+  echo '{"older":"repo version"}' > "$T/settings.json"
+  if run_install "$T" "$TMPDIR_BASE/install-8.log"; then
+    ok "install.sh updates a settings.json nobody edited"
+  else
+    fail "install.sh stopped although settings.json matched the last install"; cat "$TMPDIR_BASE/install-8.log"
+  fi
+  same_content "$T/settings.json" "$ROOT/settings.json" && ok "settings.json updated to the repo version" \
+    || fail "settings.json not updated to the repo version"
+
+  # Claude Code rewrites the file in its own layout; same content is no edit.
+  if command -v jq >/dev/null 2>&1; then
+    jq -c . "$ROOT/settings.json" > "$T/settings.json"
+    if run_install "$T" "$TMPDIR_BASE/install-10.log"; then
+      ok "install.sh proceeds when settings.json differs only in layout"
+    else
+      fail "install.sh stopped on a layout-only difference"; cat "$TMPDIR_BASE/install-10.log"
+    fi
+  else
+    skip "jq not in PATH — layout-only comparison not tested"
+  fi
+
+  # The local edits were carried into the repo: nothing would be lost.
+  echo '{"older":"repo version"}' > "$STAMP"
+  if run_install "$T" "$TMPDIR_BASE/install-9.log"; then
+    ok "install.sh proceeds when settings.json already matches the repo"
+  else
+    fail "install.sh stopped although settings.json matched the repo"; cat "$TMPDIR_BASE/install-9.log"
+  fi
+fi
+
 # ── symlink safety ────────────────────────────────────────────────────────────
 section "pruning a symlinked entry never follows it into the repo"
 S="$TMPDIR_BASE/symlink/.claude"
