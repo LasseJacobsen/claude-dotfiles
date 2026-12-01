@@ -75,6 +75,16 @@ assert_deny() {
   fi
 }
 
+assert_ask() {
+  local hook="$1" payload="$2" desc="$3"
+  local out; out=$(sh_stdout "$hook" "$payload")
+  if echo "$out" | grep -q '"permissionDecision":"ask"'; then
+    ok "$desc"
+  else
+    fail "$desc — expected ask; stdout: $out"
+  fi
+}
+
 assert_allow() {
   local hook="$1" payload="$2" desc="$3"
   local out; out=$(sh_stdout "$hook" "$payload")
@@ -126,6 +136,73 @@ else
   assert_deny  "$BD" "$(cmd_payload 'git push origin -f')"               "blocks git push origin -f"
   assert_allow "$BD" "$(cmd_payload 'git push origin feature-branch')"  "allows normal push"
   assert_allow "$BD" "$(cmd_payload 'git push --force-with-lease')"     "allows --force-with-lease"
+
+  # DROP TABLE asks only for a literal story table in sandbox.eks_labja
+  # (a 5-digit story number before the end or before a _suffix); else deny.
+  STORY='sandbox.eks_labja.ignition_ha_010_15186'
+  assert_ask  "$BD" "$(cmd_payload "DROP TABLE $STORY")"                     "asks: DROP TABLE on a story table"
+  assert_ask  "$BD" "$(cmd_payload 'DROP TABLE IF EXISTS sandbox.eks_labja.ignition_ha_030_sample_14906_before')" \
+                                                                             "asks: DROP TABLE IF EXISTS on a story table with suffix"
+  assert_ask  "$BD" "$(cmd_payload "python -c \"spark.sql('DROP TABLE $STORY')\"")" \
+                                                                             "asks: DROP TABLE inside python -c spark.sql"
+  assert_ask  "$BD" "$(cmd_payload "databricks api post /api/2.0/sql/statements --json '{\"statement\": \"DROP TABLE $STORY\", \"warehouse_id\": \"abc\"}'")" \
+                                                                             "asks: DROP TABLE inside a statements API JSON body"
+  assert_ask  "$BD" "$(cmd_payload 'DROP TABLE `sandbox`.`eks_labja`.`ignition_ha_010_15186`')" \
+                                                                             "asks: backticked story table"
+  assert_ask  "$BD" "$(cmd_payload "drop table if exists $STORY")"          "asks: lowercase drop table on a story table"
+  assert_ask  "$BD" "$(cmd_payload "DROP TABLE $STORY; DROP TABLE sandbox.eks_labja.ignition_ha_020_15187")" \
+                                                                             "asks: two story tables"
+
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE service.eks_labja.ignition_ha_010_15186')"     "denies DROP TABLE in catalog service"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE service_dev.eks_labja.ignition_ha_010_15186')" "denies DROP TABLE in catalog service_dev"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.other_schema.ignition_ha_010_15186')"  "denies DROP TABLE in another sandbox schema"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE ignition_ha_010_15186')"                       "denies unqualified table name"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.ignition_ha_010')"           "denies sandbox.eks_labja table without story: ignition_ha_010"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.ignition_ha_030_sample')"    "denies sandbox.eks_labja table without story: *_sample"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.scoring_sample_eventdata')"  "denies sandbox.eks_labja table without story: scoring_sample_eventdata"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.scoring_sample_counters')"   "denies sandbox.eks_labja table without story: scoring_sample_counters"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.dim_sensor_pmtest')"         "denies sandbox.eks_labja table without story: dim_sensor_pmtest"
+  assert_deny "$BD" "$(cmd_payload "DROP TABLE $STORY; DROP TABLE service.eks_labja.dim_sensor")" \
+                                                                             "denies several targets when one fails"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE "sandbox.eks_labja.ignition_ha_010_15186"')"  "denies a target it cannot parse"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.$TABLE')"                   "denies a shell variable in the name"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.ignition_ha_010_${STORY}')" "denies a braced shell variable in the name"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.eks_labja.{table}')"                  "denies a {placeholder} in the name"
+  assert_deny "$BD" "$(cmd_payload "python -c \"spark.sql('DROP TABLE $STORY' + suffix)\"")" "denies python string concatenation"
+  assert_deny "$BD" "$(cmd_payload "sql \"DROP TABLE $STORY\"\$SUFFIX")"                    "denies shell string concatenation"
+  assert_deny "$BD" "$(cmd_payload "rm -rf / ; DROP TABLE $STORY")"                         "denies a story drop next to another deny pattern"
+
+  assert_ask  "$BD" "$(cmd_payload "python -c \"spark.sql(\\\"DROP TABLE $STORY\\\")\"")"   "asks: escaped double quotes inside python -c"
+  assert_ask  "$BD" "$(cmd_payload $'databricks sql <<\'SQL\'\nDROP TABLE sandbox.eks_labja.ignition_ha_010_15186;\nDROP TABLE sandbox.eks_labja.ignition_ha_020_15187\nSQL')" \
+                                                                             "asks: story drops in a heredoc"
+  assert_ask  "$BD" "$(cmd_payload "DROP TABLE $STORY -- after merge")"     "asks: story drop with a trailing SQL comment"
+
+  # Ask only when the command does nothing but run the story drops.
+  assert_deny "$BD" "$(cmd_payload "DROP TABLE $STORY; DROP SCHEMA service.eks_labja CASCADE")" "denies other SQL after a story drop"
+  assert_deny "$BD" "$(cmd_payload "python -c \"spark.sql('DROP TABLE $STORY'); spark.sql('TRUNCATE TABLE service.x.y')\"")" \
+                                                                             "denies TRUNCATE next to a story drop"
+  assert_deny "$BD" "$(cmd_payload "echo \"DROP TABLE $STORY\" | sed s/sandbox/service/ | databricks sql")" \
+                                                                             "denies a story drop piped through sed"
+  assert_deny "$BD" "$(cmd_payload "x=\"DROP TABLE $STORY\"; y=\${x/sandbox/service}; dbsql \"\$y\"")" \
+                                                                             "denies a story drop rewritten by shell substitution"
+  assert_deny "$BD" "$(cmd_payload "echo \"DROP TABLE $STORY\" > f.sql")"   "denies a story drop written to a file"
+  assert_deny "$BD" "$(cmd_payload "python -c \"s='DROP TABLE $STORY'; spark.sql(s.replace('sandbox', 'service'))\"")" \
+                                                                             "denies a story drop rewritten by .replace"
+
+  # Words that only contain drop/table are not a DROP TABLE.
+  assert_allow "$BD" "$(cmd_payload "git commit -m 'Ask before drop tables in sandbox'")" "allows 'drop tables' in prose"
+  assert_allow "$BD" "$(cmd_payload 'echo backdrop table')"                                "allows 'backdrop table'"
+
+  # SQL accepts comments between DROP and TABLE.
+  assert_deny "$BD" "$(cmd_payload 'DROP/**/TABLE service.x.y')"                "denies DROP/**/TABLE"
+  assert_deny "$BD" "$(cmd_payload 'DROP /* gone */ TABLE service.x.y')"        "denies DROP /* comment */ TABLE"
+  assert_deny "$BD" "$(cmd_payload $'DROP -- gone\nTABLE service.x.y')"         "denies DROP -- comment<newline>TABLE"
+
+  # The DROP TABLE check ignores case and accepts any whitespace between the words.
+  assert_deny "$BD" "$(cmd_payload 'drop table service.eks_labja.dim_sensor')"   "denies lowercase drop table"
+  assert_deny "$BD" "$(cmd_payload 'Drop Table service.eks_labja.dim_sensor')"   "denies mixed-case Drop Table"
+  assert_deny "$BD" "$(cmd_payload $'DROP\tTABLE service.eks_labja.dim_sensor')" "denies DROP<tab>TABLE"
+  assert_deny "$BD" "$(cmd_payload $'DROP\nTABLE service.eks_labja.dim_sensor')" "denies DROP<newline>TABLE"
 fi
 
 # ── enforce-uv.sh ─────────────────────────────────────────────────────────────
