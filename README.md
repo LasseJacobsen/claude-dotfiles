@@ -42,10 +42,11 @@ claude-dotfiles/
 │   │   └── SKILL.md                    # Skill: PySpark style rules (Palantir guide), applied at write time
 │   ├── pyspark-audit/
 │   │   └── SKILL.md                    # Skill: audit .py files against pyspark-style (manual only)
-│   └── book-to-skill/                  # Vendored: document → skill converter (SKILL.md + Python extractor)
+│   ├── book-to-skill/                  # Vendored: document → skill converter (SKILL.md + Python extractor)
+│   └── dagster-expert/                 # Vendored: Dagster + dg CLI guidance, 170+ reference files (manual only)
 └── tests/
     ├── test_hooks.sh                   # Unit tests for all hooks
-    ├── test_skills.sh                  # SKILL.md file references, invocation flags, book-to-skill extractor
+    ├── test_skills.sh                  # SKILL.md file references, invocation flags, dagster links, book-to-skill extractor
     └── test_install.sh                 # install.sh prune, idempotence, backup
 ```
 
@@ -125,7 +126,7 @@ make test                   # all three
 
 `test_install.sh` runs `install.sh` against a temp directory and asserts that stale entries in the managed dirs are pruned, every repo entry lands, unmanaged state survives, a re-run prunes nothing, an unmanaged target is backed up first, and local edits to a copied `settings.json` stop the install unless `CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1`. It uses two env overrides on `install.sh`: `CLAUDE_DOTFILES_TARGET` (install somewhere other than `~/.claude`) and `CLAUDE_DOTFILES_SKIP_TOOLS=1` (skip the jq/uv/nbstripout install and the global git config edits). The symlink-safety case is skipped where symlinks are unavailable.
 
-`test_skills.sh` checks that **every file a `SKILL.md` names actually exists** (vendored skills have shipped pointing at files the copy never brought over), that `book-to-skill` and the mattpocock workflow skills stay invoke-only while the skills they call stay model-invocable, that `grill-with-docs` and `implement` name skills that resolve, and that the `book-to-skill` extractor and scanner run. The extractor part skips without Python 3.9+.
+`test_skills.sh` checks that **every file a `SKILL.md` names actually exists** (vendored skills have shipped pointing at files the copy never brought over), that `book-to-skill` and the mattpocock workflow skills stay invoke-only while the skills they call stay model-invocable, that `grill-with-docs` and `implement` name skills that resolve, that every relative link inside `dagster-expert` resolves, and that the `book-to-skill` extractor and scanner run. The extractor part skips without Python 3.9+.
 
 ---
 
@@ -234,6 +235,7 @@ If BurntToast is not installed, `notify.sh` silently falls through — no error.
 | `pyspark-style` | Automatic on writing/restructuring PySpark code — column refs, joins, windows, chaining |
 | `pyspark-audit` | Manual only — "/pyspark-audit <file-or-dir>", checks existing files against `pyspark-style` |
 | `book-to-skill` | Manual only — "/book-to-skill <path> [slug]" — converts a document into a study/reference skill. Needs Python 3.9+ (see Book to skill section) |
+| `dagster-expert` | Manual only — "/dagster-expert <question or task>" — Dagster assets, automation, components, integrations and the `dg` CLI (see Dagster section) |
 
 ## Plain language (ISO 24495)
 
@@ -441,3 +443,39 @@ The other 20 files are byte-identical to upstream at that commit. `tests/test_sk
 that `SKILL.md` names only files that exist and that the extractor and scanner run.
 
 To update: re-copy the files above at the new commit, re-apply the eight lines, and run `make test`.
+
+## Dagster (dagster-io/skills)
+
+The `dagster-expert` skill is vendored from [dagster-io/skills](https://github.com/dagster-io/skills)
+(Apache-2.0) at commit `83184781852b` on `release-stable` (2026-12-04; version 1.13.32). Upstream
+ships it only as a Claude Code plugin; vendoring it here installs it as a plain skill through
+`install.sh`, like every other skill in this repo.
+
+**Manual only.** `disable-model-invocation: true` keeps Claude from loading it by itself, so it
+costs no context in sessions that are not about Dagster. Invoke it with
+`/dagster-expert <question or task>`.
+
+### What is vendored
+
+The whole skill directory, `plugins/dagster/skills/dagster-expert/` (176 files, ~560 KB, all
+Markdown), plus upstream's `LICENSE` copied to `skills/dagster-expert/LICENSE`. Left out: the
+plugin manifests, the evals package, and CI.
+
+**The Dagster+ MCP server is left out on purpose.** The plugin bundles it to query a deployed
+Dagster+ organization (runs, assets, deployments, alert policies, insights), but it cannot be set
+up in this environment. The skill checks for the server's tools and, when they are absent, uses
+`dg api` commands instead, as `references/cli/api/general.md` describes.
+
+Two files differ from upstream. Each carries an HTML comment saying so, as Apache-2.0 §4(b)
+requires:
+
+| File | What changed |
+|------|--------------|
+| `SKILL.md` | frontmatter adds `disable-model-invocation: true` and `metadata:` (source, licence, pinned commit) |
+| `references/components/creating-components.md` | link `../cli/list/components.md` → `../cli/list-components.md`. The upstream link points at a file that does not exist |
+
+`tests/test_skills.sh` checks that every relative link in every `.md` file of the skill resolves.
+That check found the broken link above.
+
+To update: re-copy the directory from `release-stable`, re-apply the two changes, and run
+`make test`.

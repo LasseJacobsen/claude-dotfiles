@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Skill tests: every file a SKILL.md names exists, the invocation settings hold,
-# and the vendored book-to-skill extractor runs. Run from the dotfiles root:
+# dagster-expert's internal links resolve, and the vendored book-to-skill
+# extractor runs. Run from the dotfiles root:
 #   bash tests/test_skills.sh
 # Requirements: bash, python >= 3.9 (book-to-skill). Without python the
 # extractor section SKIPs; the rest runs.
@@ -104,6 +105,13 @@ if frontmatter_has "$BTS/SKILL.md" "disable-model-invocation: true"; then
 else
   fail "book-to-skill frontmatter lacks disable-model-invocation: true"
 fi
+# dagster-expert's description says "ALWAYS use" on any data-pipeline task;
+# kept invoke-only by choice, so a re-vendor that drops the flag fails here.
+if frontmatter_has "$ROOT/skills/dagster-expert/SKILL.md" "disable-model-invocation: true"; then
+  ok "dagster-expert loads only on /dagster-expert"
+else
+  fail "dagster-expert frontmatter lacks disable-model-invocation: true"
+fi
 # grill-with-docs calls two skills by name; both must ship here. There is no
 # built-in anthropic-skills:grilling to fall back on.
 GWD="$ROOT/skills/grill-with-docs/SKILL.md"
@@ -151,6 +159,31 @@ if grep -qF '`writing-for-agents`' "$ROOT/skills/retro/SKILL.md" && [[ -f "$ROOT
   ok "retro calls a globally shipped writing-for-agents"
 else
   fail "retro names a writing-for-agents skill that is not in skills/"
+fi
+
+section "dagster-expert relative links"
+# Its reference files link to each other with relative paths, including nested
+# ones (references/assets/INDEX.md) that assert_skill_refs's pattern does not
+# match. So check every relative link in every .md file of the skill, resolved
+# from the file that contains it.
+DAG="$ROOT/skills/dagster-expert"
+dag_found=0 dag_missing=0
+while IFS= read -r md; do
+  md_dir="$(dirname "$md")"
+  while IFS= read -r target; do
+    target="${target%%#*}"
+    [[ -z "$target" || "$target" =~ ^[a-z]+: ]] && continue
+    dag_found=$((dag_found + 1))
+    if [[ ! -e "$md_dir/$target" ]]; then
+      fail "${md#"$DAG"/} links to $target, which does not exist"
+      dag_missing=$((dag_missing + 1))
+    fi
+  done < <(grep -oE '\]\([^) ]+\)' "$md" | sed -E 's/^\]\((.*)\)$/\1/' || true)
+done < <(find "$DAG" -name '*.md')
+if [[ "$dag_found" -eq 0 ]]; then
+  fail "dagster-expert — extracted no links, so this test proved nothing"
+elif [[ "$dag_missing" -eq 0 ]]; then
+  ok "dagster-expert has $dag_found relative links, all resolving"
 fi
 
 section "book-to-skill extractor"
