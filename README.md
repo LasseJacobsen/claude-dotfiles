@@ -92,7 +92,13 @@ bash install.sh   # or: make install
 
 If settings.json was symlinked, changes take effect immediately. If it was copied, re-run.
 
-A copied `~/.claude/settings.json` can also change locally: Claude Code writes allow rules you approve and `/model` effort settings there. So `install.sh` records the `settings.json` it copied (`~/.claude/.settings-installed-by-dotfiles.json`). If the installed file matches neither that record nor the repo's `settings.json`, install stops before changing anything and shows the difference. It compares JSON content, so a rewrite in a different layout does not count. Copy the changes you want to keep into the repo's `settings.json` and re-run. To replace the file and lose the changes:
+A copied `~/.claude/settings.json` can also change locally: Claude Code writes allow rules you approve and `/model` effort settings there. So `install.sh` records the `settings.json` it copied (`~/.claude/.settings-installed-by-dotfiles.json`). If the installed file matches neither that record nor the repo's `settings.json`, install stops before changing anything and shows the difference. It compares JSON content, so a rewrite in a different layout does not count. Copy the changes you want to keep into the repo's `settings.json` and re-run. To install everything else and leave the installed `settings.json` (and its record) as it is:
+
+```bash
+bash install.sh --keep-settings
+```
+
+If no `settings.json` is installed yet, `--keep-settings` still installs it, since the hooks need it. To replace the file and lose the changes:
 
 ```bash
 CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1 bash install.sh
@@ -124,7 +130,7 @@ make test                   # all three
 
 `test_hooks.sh` pipes crafted JSON payloads into each hook and asserts exit codes and JSON output. Hooks that rely on `jq` internally are skipped if jq isn't in PATH (all tests still pass — they're reported as SKIP). Install jq to unlock full coverage.
 
-`test_install.sh` runs `install.sh` against a temp directory and asserts that stale entries in the managed dirs are pruned, every repo entry lands, unmanaged state survives, a re-run prunes nothing, an unmanaged target is backed up first, and local edits to a copied `settings.json` stop the install unless `CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1`. It uses two env overrides on `install.sh`: `CLAUDE_DOTFILES_TARGET` (install somewhere other than `~/.claude`) and `CLAUDE_DOTFILES_SKIP_TOOLS=1` (skip the jq/uv/nbstripout install and the global git config edits). The symlink-safety case is skipped where symlinks are unavailable.
+`test_install.sh` runs `install.sh` against a temp directory and asserts that stale entries in the managed dirs are pruned, every repo entry lands, unmanaged state survives, a re-run prunes nothing, an unmanaged target is backed up first, and local edits to a copied `settings.json` stop the install unless `CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1` or `--keep-settings` is given. It uses two env overrides on `install.sh`: `CLAUDE_DOTFILES_TARGET` (install somewhere other than `~/.claude`) and `CLAUDE_DOTFILES_SKIP_TOOLS=1` (skip the jq/uv/nbstripout install and the global git config edits). The symlink-safety case is skipped where symlinks are unavailable.
 
 `test_skills.sh` checks that **every file a `SKILL.md` names actually exists** (vendored skills have shipped pointing at files the copy never brought over), that `book-to-skill` and the mattpocock workflow skills stay invoke-only while the skills they call stay model-invocable, that `grill-with-docs` and `implement` name skills that resolve, that every relative link inside `dagster-expert` resolves, and that the `book-to-skill` extractor and scanner run. The extractor part skips without Python 3.9+.
 
