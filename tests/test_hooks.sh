@@ -137,7 +137,7 @@ else
   assert_allow "$BD" "$(cmd_payload 'git push origin feature-branch')"  "allows normal push"
   assert_allow "$BD" "$(cmd_payload 'git push --force-with-lease')"     "allows --force-with-lease"
 
-  # DROP TABLE asks only for a literal story table in sandbox.eks_labja
+  # DROP TABLE asks only for a literal story table in sandbox.eks_labja or sandbox.lbuj
   # (a 5-digit story number before the end or before a _suffix); else deny.
   STORY='sandbox.eks_labja.ignition_ha_010_15186'
   assert_ask  "$BD" "$(cmd_payload "DROP TABLE $STORY")"                     "asks: DROP TABLE on a story table"
@@ -152,6 +152,17 @@ else
   assert_ask  "$BD" "$(cmd_payload "drop table if exists $STORY")"          "asks: lowercase drop table on a story table"
   assert_ask  "$BD" "$(cmd_payload "DROP TABLE $STORY; DROP TABLE sandbox.eks_labja.ignition_ha_020_15187")" \
                                                                              "asks: two story tables"
+
+  # The same rule holds in sandbox.lbuj, the schema of the owner's current login.
+  assert_ask  "$BD" "$(cmd_payload 'DROP TABLE sandbox.lbuj.ignition_ha_010_15186')"          "asks: story table in sandbox.lbuj"
+  assert_ask  "$BD" "$(cmd_payload 'DROP TABLE IF EXISTS `sandbox`.`lbuj`.`ignition_ha_030_sample_14914_jump`')" \
+                                                                             "asks: backticked story table with suffix in sandbox.lbuj"
+  assert_ask  "$BD" "$(cmd_payload 'DROP TABLE sandbox.lbuj.ignition_ha_010_15186; DROP TABLE sandbox.eks_labja.ignition_ha_010_15186')" \
+                                                                             "asks: story tables in both sandbox schemas"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.lbuj.ignition_ha_010')"                "denies sandbox.lbuj table without story: ignition_ha_010"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.lbuj.scoring_sample_eventdata')"       "denies sandbox.lbuj table without story: scoring_sample_eventdata"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE service.lbuj.ignition_ha_010_15186')"          "denies a story table in service.lbuj"
+  assert_deny "$BD" "$(cmd_payload 'DROP TABLE sandbox.lbujx.ignition_ha_010_15186')"         "denies a schema that only starts with lbuj"
 
   assert_deny "$BD" "$(cmd_payload 'DROP TABLE service.eks_labja.ignition_ha_010_15186')"     "denies DROP TABLE in catalog service"
   assert_deny "$BD" "$(cmd_payload 'DROP TABLE service_dev.eks_labja.ignition_ha_010_15186')" "denies DROP TABLE in catalog service_dev"
