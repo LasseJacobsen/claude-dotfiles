@@ -45,7 +45,7 @@ for p in "${deny_patterns[@]}"; do
 done
 
 # DROP TABLE: ask when every target is a story verification table, written as a
-# literal sandbox.eks_labja.<name>_<5-digit story>[_<suffix>], and the command
+# literal sandbox.<eks_labja|lbuj>.<name>_<5-digit story>[_<suffix>], and the command
 # does nothing but run those drops; deny otherwise. Pipeline stories create these
 # tables and drop them after the PR merges. Bash =~ (not grep) so DROP and TABLE
 # may sit on different lines.
@@ -59,7 +59,8 @@ if_exists_re='^if[[:space:]]+exists[[:space:]]+'
 # The target runs up to whitespace, a quote, a backslash, ; ( ) or a comma. A $ {
 # or + inside it stays part of it and fails the name check below.
 target_re='^[^[:space:];,()"'\''\\]*'
-story_target_re='^(sandbox|`sandbox`)\.(eks_labja|`eks_labja`)\.([a-z0-9_]+|`[a-z0-9_]+`)$'
+# The owner's sandbox schemas: the earlier login's and the current one's.
+story_target_re='^(sandbox|`sandbox`)\.(eks_labja|`eks_labja`|lbuj|`lbuj`)\.([a-z0-9_]+|`[a-z0-9_]+`)$'
 story_table_re='_[0-9]{5}(_[a-z0-9_]+)?$'
 
 # The statement must reach the SQL engine as written, so it must start where a
@@ -91,7 +92,7 @@ other_sql_re='(^|[^[:alnum:]_])(drop|truncate|delete|alter|update|merge|insert|c
 shell_rewrite_re='[$|>`]|(^|[^<])<([^<]|$)'
 
 drop_table_reason() {
-  echo "DROP TABLE is allowed only on literal story tables sandbox.eks_labja.<name>_<5-digit story>[_<suffix>], run on their own: $1"
+  echo "DROP TABLE is allowed only on literal story tables sandbox.<eks_labja|lbuj>.<name>_<5-digit story>[_<suffix>], run on their own: $1"
 }
 
 rest="$cmd"
@@ -116,7 +117,7 @@ while true; do
   rest="${rest:${#target}}"
   [[ -n "$target" ]] || decide deny "$(drop_table_reason "cannot parse the target")"
 
-  [[ $target =~ $story_target_re ]] || decide deny "$(drop_table_reason "$target is not in sandbox.eks_labja or not a literal name")"
+  [[ $target =~ $story_target_re ]] || decide deny "$(drop_table_reason "$target is not in sandbox.eks_labja or sandbox.lbuj, or not a literal name")"
   table="${BASH_REMATCH[3]//\`/}"
   [[ $table =~ $story_table_re ]] || decide deny "$(drop_table_reason "$target has no story number")"
 
