@@ -11,6 +11,21 @@ SKIP_TOOLS="${CLAUDE_DOTFILES_SKIP_TOOLS:-0}"
 
 log() { printf '[claude-dotfiles] %s\n' "$*"; }
 
+# --keep-settings: install everything else, but leave an existing
+# ~/.claude/settings.json exactly as it is (no check, no overwrite).
+KEEP_SETTINGS=0
+for arg in "$@"; do
+  case "$arg" in
+    --keep-settings) KEEP_SETTINGS=1 ;;
+    -h|--help)
+      echo "Usage: bash install.sh [--keep-settings]"
+      echo "  --keep-settings  install everything except settings.json; an existing"
+      echo "                   ~/.claude/settings.json is left untouched"
+      exit 0 ;;
+    *) log "Unknown argument: $arg (try --help)"; exit 2 ;;
+  esac
+done
+
 # Claude Code writes some settings into ~/.claude/settings.json itself: allow
 # rules you approve, /model effort. Where install copied that file (no symlink),
 # a re-run would overwrite those edits. Each install records what it copied in
@@ -27,7 +42,7 @@ normalized_json() {
 same_content() { [[ -f "$1" && -f "$2" && "$(normalized_json "$1")" == "$(normalized_json "$2")" ]]; }
 
 if [[ -f "$TARGET/.managed-by-dotfiles" && -f "$SETTINGS" && ! -L "$SETTINGS" \
-      && "${CLAUDE_DOTFILES_OVERWRITE_SETTINGS:-0}" != 1 ]] \
+      && "${CLAUDE_DOTFILES_OVERWRITE_SETTINGS:-0}" != 1 && "$KEEP_SETTINGS" != 1 ]] \
    && ! same_content "$SETTINGS" "$REPO/settings.json" \
    && ! same_content "$SETTINGS" "$SETTINGS_RECORD"; then
   # An install from before the record existed: compare with the repo instead.
@@ -39,7 +54,10 @@ if [[ -f "$TARGET/.managed-by-dotfiles" && -f "$SETTINGS" && ! -L "$SETTINGS" \
   diff -u --label "$compared_to" --label "$SETTINGS" \
     <(normalized_json "$compared_to") <(normalized_json "$SETTINGS") || true
   log "  Nothing was installed. Copy the changes you want to keep into"
-  log "  $REPO/settings.json, then re-run. To replace the file anyway:"
+  log "  $REPO/settings.json, then re-run. To install everything else and"
+  log "  leave settings.json as it is:"
+  log "  bash install.sh --keep-settings"
+  log "  To replace the file anyway:"
   log "  CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1 bash install.sh"
   exit 1
 fi
@@ -157,13 +175,19 @@ prune_dir() {
   done
 }
 
-link_or_copy "$REPO/settings.json" "$SETTINGS" "settings.json"
-# Record what was copied, for the local-edit check at the top. A symlink needs
-# no record: local edits land in the repo, where git shows them.
-if [[ -L "$SETTINGS" ]]; then
-  rm -f "$SETTINGS_RECORD"
+# With --keep-settings, an existing settings.json and its record stay as they
+# are; a missing one is still installed, since the hooks need it to run.
+if [[ "$KEEP_SETTINGS" == 1 && ( -e "$SETTINGS" || -L "$SETTINGS" ) ]]; then
+  log "Kept existing settings.json (--keep-settings)"
 else
-  cp "$REPO/settings.json" "$SETTINGS_RECORD"
+  link_or_copy "$REPO/settings.json" "$SETTINGS" "settings.json"
+  # Record what was copied, for the local-edit check at the top. A symlink
+  # needs no record: local edits land in the repo, where git shows them.
+  if [[ -L "$SETTINGS" ]]; then
+    rm -f "$SETTINGS_RECORD"
+  else
+    cp "$REPO/settings.json" "$SETTINGS_RECORD"
+  fi
 fi
 link_or_copy "$REPO/CLAUDE.md"     "$TARGET/CLAUDE.md"     "CLAUDE.md"
 

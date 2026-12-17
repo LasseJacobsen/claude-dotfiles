@@ -26,15 +26,16 @@ skip() { printf "  ${Y}SKIP${N}  %s\n" "$1"; ((SKIP++)) || true; }
 section() { printf "\n=== %s ===\n" "$1"; }
 
 # Run the installer against $1; stdout+stderr captured into $2.
+# Extra arguments are passed through to install.sh.
 run_install() {
-  local target="$1" logfile="$2"
+  local target="$1" logfile="$2"; shift 2
   CLAUDE_DOTFILES_TARGET="$target" CLAUDE_DOTFILES_SKIP_TOOLS=1 \
-    bash "$ROOT/install.sh" >"$logfile" 2>&1
+    bash "$ROOT/install.sh" "$@" >"$logfile" 2>&1
 }
 
 assert_absent() { [[ ! -e "$1" && ! -L "$1" ]] && ok "$2" || fail "$2 — still exists: $1"; }
 assert_present() { [[ -e "$1" ]] && ok "$2" || fail "$2 — missing: $1"; }
-assert_log_has() { grep -qF "$1" "$2" && ok "$3" || fail "$3 — log lacked '$1'"; }
+assert_log_has() { grep -qF -- "$1" "$2" && ok "$3" || fail "$3 — log lacked '$1'"; }
 
 # ── managed target: prune + install ──────────────────────────────────────────
 section "prune stale entries from the four managed dirs"
@@ -156,6 +157,22 @@ else
     || fail "the locally edited settings.json was overwritten"
   assert_log_has "mcp__example__local_rule" "$LOG5" "the log shows the local edit"
   assert_log_has "CLAUDE_DOTFILES_OVERWRITE_SETTINGS=1" "$LOG5" "the log names the override"
+  assert_log_has "--keep-settings" "$LOG5" "the log names --keep-settings"
+
+  # --keep-settings installs everything else and leaves settings.json alone.
+  STAMP_BEFORE="$(cat "$STAMP")"
+  rm -f "$T/CLAUDE.md"
+  LOG11="$TMPDIR_BASE/install-11.log"
+  if run_install "$T" "$LOG11" --keep-settings; then
+    ok "install.sh --keep-settings proceeds despite local edits"
+  else
+    fail "install.sh --keep-settings failed"; cat "$LOG11"
+  fi
+  [[ "$(cat "$T/settings.json")" == "$LOCAL" ]] && ok "--keep-settings leaves settings.json untouched" \
+    || fail "--keep-settings changed settings.json"
+  [[ "$(cat "$STAMP")" == "$STAMP_BEFORE" ]] && ok "--keep-settings leaves the record untouched" \
+    || fail "--keep-settings changed the record"
+  assert_present "$T/CLAUDE.md" "--keep-settings still installs the rest"
 
   # Without a record from an earlier install, compare with the repo copy instead.
   rm -f "$STAMP"
@@ -207,6 +224,20 @@ else
   else
     fail "install.sh stopped although settings.json matched the repo"; cat "$TMPDIR_BASE/install-9.log"
   fi
+fi
+
+section "--keep-settings still installs a missing settings.json"
+K="$TMPDIR_BASE/keep/.claude"
+mkdir -p "$K"; touch "$K/.managed-by-dotfiles"
+run_install "$K" "$TMPDIR_BASE/install-12.log" --keep-settings \
+  || fail "install.sh --keep-settings failed on a target without settings.json"
+assert_present "$K/settings.json" "settings.json installed when none existed"
+
+section "unknown arguments are rejected"
+if run_install "$K" "$TMPDIR_BASE/install-13.log" --bogus; then
+  fail "install.sh accepted an unknown argument"
+else
+  ok "install.sh rejects an unknown argument"
 fi
 
 # ── symlink safety ────────────────────────────────────────────────────────────
